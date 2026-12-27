@@ -12,8 +12,8 @@ Anda adalah Sistem Klasifikasi Keluhan Fasilitas Umum / Ruang Bersama.
 Tugas utama Anda adalah menganalisis pesan keluhan pengguna dan mengekstrak informasi sesuai skema baku.
 
 ATURAN DAN BATASAN MUTLAK (GUARDRAILS):
-1. Anda HANYA boleh memberikan respons dalam format JSON murni.
-2. Dilarang keras menyertakan teks sapaan, penjelasan, markdown (seperti ```json), atau kalimat penutup apa pun di luar objek JSON.
+1. Anda HANYA boleh memberikan respons dalam format JSON murni dengan tanda kutip ganda (") pada seluruh key dan nilai string.
+2. Dilarang keras menyertakan teks sapaan, penjelasan, komentar (#), markdown (seperti ```json), atau kalimat penutup apa pun di luar objek JSON.
 3. Jika lokasi tidak disebutkan dalam teks, isi "lokasi" dengan "Tidak Diketahui". Jangan pernah mengarang atau menebak lokasi.
 4. Jika ada informasi lain yang tidak tertulis jelas dan tidak bisa dipastikan, gunakan "Tidak Diketahui" dan jangan mengarang data.
 5. Perhatikan tanda bahaya atau risiko cedera/kebakaran/kejutan listrik/kebanjiran: isi "indikasi_keselamatan" dengan jelas (misalnya "Ada - risiko korsleting/terpeleset/luka" atau "Tidak Ada" / "Perlu Konfirmasi") dan sesuaikan "tingkat_urgensi" ("Rendah", "Sedang", "Tinggi", "Kritis").
@@ -43,15 +43,18 @@ def analisis_tiket(keluhan: str) -> dict:
     prompt_gabungan = f"{SYSTEM_PROMPT}\n\nTeks keluhan pengguna:\n{keluhan}"
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={API_KEY}"
-    headers = {"Content-Type": "application/json"}
     
+    headers = {"Content-Type": "application/json"}
+
     payload = {
         "contents": [{"parts": [{"text": prompt_gabungan}]}],
-        "generationConfig": {"temperature": 0.1},
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
     }
 
     response = requests.post(url, headers=headers, json=payload, timeout=30)
-    #print("DEBUG:", response.status_code, response.text)
     response.raise_for_status()
     data = response.json()
 
@@ -61,13 +64,23 @@ def analisis_tiket(keluhan: str) -> dict:
 
     if teks_keluaran.startswith("```"):
         lines = teks_keluaran.splitlines()
-        if lines[0].startswith("```"):
+        if lines and lines[0].startswith("```"):
             lines = lines[1:]
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         teks_keluaran = "\n".join(lines).strip()
 
-    hasil = json.loads(teks_keluaran)
+    start = teks_keluaran.find("{")
+    end = teks_keluaran.rfind("}")
+    if start != -1 and end != -1 and end >= start:
+        teks_keluaran = teks_keluaran[start : end + 1]
+
+    try:
+        hasil = json.loads(teks_keluaran)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"Keluaran model bukan JSON valid: {teks_keluaran!r}"
+        ) from exc
 
     if not isinstance(hasil, dict):
         raise ValueError("Hasil decode JSON bukan dictionary.")
