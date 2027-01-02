@@ -1,15 +1,32 @@
 
 import streamlit as st
-from core import analisis_tiket
+from core import AnalisisError, analisis_tiket
 
-# Konfigurasi halaman
+# ==========================================
+# KONFIGURASI HALAMAN
+# ==========================================
+
 st.set_page_config(
     page_title="Sistem Klasifikasi Keluhan",
     page_icon="🏫",
     layout="centered"
 )
 
-# Judul aplikasi
+# ==========================================
+# SESSION STATE
+# ==========================================
+
+if "sedang_memproses" not in st.session_state:
+    st.session_state["sedang_memproses"] = False
+
+if "hasil_analisis" not in st.session_state:
+    st.session_state["hasil_analisis"] = None
+
+
+# ==========================================
+# JUDUL APLIKASI
+# ==========================================
+
 st.title("Sistem Klasifikasi Keluhan")
 st.caption("Fasilitas Umum / Ruang Bersama")
 
@@ -18,61 +35,122 @@ st.write(
     "untuk mendapatkan hasil analisis otomatis."
 )
 
-# Petunjuk penggunaan
+
+# ==========================================
+# SIDEBAR PETUNJUK
+# ==========================================
+
 with st.sidebar:
     st.header("Petunjuk Penggunaan")
+
     st.markdown(
         """
         1. Masukkan satu keluhan.
         2. Klik tombol Analisis Laporan.
         3. Periksa hasil analisis.
-        
-        **Catatan:** Hasil AI perlu diverifikasi
-        oleh petugas, terutama untuk kasus darurat.
+
+        **Catatan:**
+        Hasil AI perlu diverifikasi oleh petugas,
+        terutama untuk kasus darurat.
         """
     )
 
-    if st.button("Isi Contoh Keluhan"):
+    if st.button(
+        "Isi Contoh Keluhan",
+        disabled=st.session_state["sedang_memproses"]
+    ):
         st.session_state["keluhan_input"] = (
             "Ada kabel listrik terkelupas dan "
             "mengeluarkan percikan api di ruang "
             "laboratorium komputer Gedung B."
         )
-        st.session_state.pop("hasil_analisis", None)
 
-# Area input
+        st.session_state["hasil_analisis"] = None
+        st.rerun()
+
+
+# ==========================================
+# AREA INPUT KELUHAN
+# ==========================================
+
 keluhan = st.text_area(
     "Masukkan Keluhan",
     height=150,
     placeholder="Contoh: Lampu ruang kelas rusak...",
-    key="keluhan_input"
+    key="keluhan_input",
+    disabled=st.session_state["sedang_memproses"]
 )
 
-# Tombol analisis
-if st.button("Analisis Laporan", type="primary"):
-    if not keluhan.strip():
-        st.warning(
-            "Keluhan tidak boleh kosong. "
-            "Silakan masukkan keluhan terlebih dahulu."
-        )
-    else:
-        with st.spinner("Sedang menganalisis keluhan..."):
-            try:
-                hasil = analisis_tiket(keluhan.strip())
 
-                if not isinstance(hasil, dict):
-                    raise ValueError("Hasil analisis tidak valid.")
+# ==========================================
+# TOMBOL ANALISIS
+# ==========================================
+
+analisis = st.button(
+    "Analisis Laporan",
+    type="primary",
+    disabled=st.session_state["sedang_memproses"]
+)
+
+if analisis:
+
+    # Hapus hasil sebelumnya agar tidak menampilkan
+    # hasil lama ketika analisis terbaru gagal.
+    st.session_state["hasil_analisis"] = None
+
+    # S1: Validasi input kosong
+    if not keluhan or not keluhan.strip():
+
+        st.warning(
+            "Masukan tidak boleh kosong. "
+            "Silakan isi teks terlebih dahulu."
+        )
+
+    # S2: Validasi panjang teks
+    elif len(keluhan.strip()) > 2000:
+
+        st.warning(
+            "Teks terlalu panjang. "
+            "Ringkas maksimal 2000 karakter."
+        )
+
+    else:
+
+        st.session_state["sedang_memproses"] = True
+
+        try:
+            with st.spinner(
+                "Sedang menganalisis keluhan... Mohon tunggu."
+            ):
+
+                hasil = analisis_tiket(keluhan.strip())
 
                 st.session_state["hasil_analisis"] = hasil
 
-            except Exception:
-                st.error(
-                    "Analisis gagal. Periksa koneksi internet "
-                    "dan konfigurasi API, lalu coba lagi."
-                )
+        # Menangkap kesalahan yang sudah dikendalikan core.py
+        except AnalisisError as err:
 
-# Menampilkan hasil
-if "hasil_analisis" in st.session_state:
+            st.error(str(err))
+
+        # Menangkap kesalahan tidak terduga
+        except Exception:
+
+            st.error(
+                "Terjadi kendala tak terduga pada sistem. "
+                "Silakan coba beberapa saat lagi."
+            )
+
+        finally:
+
+            st.session_state["sedang_memproses"] = False
+
+
+# ==========================================
+# MENAMPILKAN HASIL ANALISIS
+# ==========================================
+
+if st.session_state["hasil_analisis"] is not None:
+
     hasil = st.session_state["hasil_analisis"]
 
     st.divider()
@@ -101,6 +179,10 @@ if "hasil_analisis" in st.session_state:
         hasil.get("indikasi_keselamatan", "-")
     )
 
+    # ======================================
+    # PENGINGAT HUMAN-IN-THE-LOOP
+    # ======================================
+
     urgensi = str(
         hasil.get("tingkat_urgensi", "")
     ).strip().lower()
@@ -112,15 +194,23 @@ if "hasil_analisis" in st.session_state:
     if urgensi in ["tinggi", "kritis"] or (
         keselamatan and keselamatan != "tidak ada"
     ):
+
         st.warning(
             "Perhatian: Laporan ini memerlukan "
             "pemeriksaan dan konfirmasi petugas."
         )
+
     else:
+
         st.info(
             "Silakan periksa kembali hasil analisis "
             "sebelum menentukan tindak lanjut."
         )
 
+    # ======================================
+    # DATA TEKNIS JSON
+    # ======================================
+
     with st.expander("Lihat Data Teknis (JSON)"):
+
         st.json(hasil)
